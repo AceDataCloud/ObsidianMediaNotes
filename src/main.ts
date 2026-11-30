@@ -24,6 +24,15 @@ export default class MediaAttachments extends Plugin {
         if (info.file) new ImportModal(this.app, this, editor, info.file).open();
       }
     });
+    for (const service of serviceIds) {
+      this.addCommand({
+        id: `import-${service === 'openai' ? 'gpt-image' : service}-attachment`,
+        name: `Import ${services[service].name} media from a task`, icon: 'file-down',
+        editorCallback: (editor, info) => {
+          if (info.file) new ImportModal(this.app, this, editor, info.file, service).open();
+        }
+      });
+    }
   }
 }
 
@@ -38,9 +47,9 @@ class ImportModal extends Modal {
   private results!: HTMLElement;
   private lookupButton!: HTMLButtonElement;
 
-  constructor(app: App, private plugin: MediaAttachments, private editor: Editor, private note: TFile) {
+  constructor(app: App, private plugin: MediaAttachments, private editor: Editor, private note: TFile, service = plugin.preferences.service) {
     super(app);
-    this.service = plugin.preferences.service;
+    this.service = service;
   }
 
   onOpen() {

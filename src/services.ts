@@ -6,14 +6,20 @@ export const services = {
   seedream: { name: 'Seedream', kind: 'image', field: 'image_url' },
   flux: { name: 'Flux', kind: 'image', field: 'image_url' },
   seedance: { name: 'Seedance', kind: 'video', field: 'video_url' },
+  happyhorse: { name: 'HappyHorse', kind: 'video', field: 'video_url' },
   kling: { name: 'Kling', kind: 'video', field: 'video_url' },
   veo: { name: 'Veo', kind: 'video', field: 'video_url' },
-  hailuo: { name: 'Hailuo', kind: 'video', field: 'video_url' }
+  hailuo: { name: 'Hailuo', kind: 'video', field: 'video_url' },
+  wan: { name: 'Wan', kind: 'video', field: 'video_url' }
 } as const;
 export type Service = keyof typeof services;
 export type MediaKind = 'image' | 'audio' | 'video';
 export type Asset = { title: string; url: string };
 export const maxBytes = 64 * 1024 * 1024;
+const unavailableStates = new Set([
+  'pending', 'processing', 'queued', 'running', 'submitted', 'in_progress', 'streaming',
+  'error', 'failed', 'failure', 'cancelled', 'canceled', 'rejected'
+]);
 
 function object(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -22,14 +28,23 @@ function object(value: unknown): Record<string, unknown> {
 export function taskResult(service: Service, id: string, value: unknown): { state: string; assets: Asset[] } {
   const task = object(value), result = object(task.response), data = object(result.data), spec = services[service];
   if (task.id !== id || (result.task_id != null && result.task_id !== id)) throw new Error('The task response did not match that ID.');
+  const taskStates = [result.status, result.state, data.status, task.state, task.status].filter(
+    (state): state is string => typeof state === 'string' && state.length > 0
+  );
+  const unavailable = taskStates.find(state => unavailableStates.has(state.toLowerCase()));
+  if (result.success === false || result.error) return { assets: [], state: unavailable ?? 'failed' };
+  if (unavailable) return { assets: [], state: unavailable };
   let rows: unknown[] = Array.isArray(result.data) ? result.data : [];
   if (service === 'seedance') rows = [data.content];
-  if (service === 'kling') rows = [result];
+  if (service === 'kling' || service === 'wan') rows = [result];
   const assets: Asset[] = [];
   const states: string[] = [];
   for (const candidate of rows) {
     const row = object(candidate), state = row.state ?? row.status, raw = row[spec.field];
-    if (typeof state === 'string') states.push(state);
+    if (typeof state === 'string') {
+      states.push(state);
+      if (unavailableStates.has(state.toLowerCase())) continue;
+    }
     if (typeof raw !== 'string') continue;
     let url: URL;
     try { url = new URL(raw); } catch { continue; }
@@ -37,8 +52,8 @@ export function taskResult(service: Service, id: string, value: unknown): { stat
     const title = typeof row.title === 'string' && row.title.trim() ? row.title.trim() : `${spec.name} ${spec.kind} ${assets.length + 1}`;
     assets.push({ title, url: url.href });
   }
-  const state = [result.status, result.state, data.status, task.state, task.status, ...states].find(v => typeof v === 'string' && v);
-  return { assets, state: typeof state === 'string' ? state : (result.success === false || result.error ? 'failed' : assets.length || task.finished_at ? 'completed' : 'pending') };
+  const state = taskStates[0] ?? states.find(Boolean) ?? (assets.length || task.finished_at ? 'completed' : 'pending');
+  return { assets, state };
 }
 
 export function mediaExtension(kind: MediaKind, bytes: Uint8Array): string {
